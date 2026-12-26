@@ -1,0 +1,114 @@
+
+name: Compilar APK de Cepia
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Descargar repositorio
+      - name: Descargar proyecto
+        uses: actions/checkout@v7
+
+      # 2. Instalar Java 17
+      - name: Configurar Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # 3. Configurar Android SDK
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v4
+
+      # 4. Buscar y descomprimir el ZIP
+      - name: Descomprimir proyecto
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No se encontró ningún archivo ZIP."
+            exit 1
+          fi
+
+          echo "Archivo encontrado: $ZIP_FILE"
+
+          mkdir -p project
+          unzip -oq "$ZIP_FILE" -d project
+
+          # Comprobar estructura del proyecto
+          if [ ! -f "project/gradlew" ]; then
+            echo "ERROR: No se encontró gradlew."
+            exit 1
+          fi
+
+          if [ ! -f "project/settings.gradle.kts" ]; then
+            echo "ERROR: No se encontró settings.gradle.kts."
+            exit 1
+          fi
+
+          if [ ! -f "project/app/build.gradle.kts" ]; then
+            echo "ERROR: No se encontró app/build.gradle.kts."
+            exit 1
+          fi
+
+          echo "Proyecto Cepia correctamente descomprimido."
+
+      # 5. Instalar herramientas Android API 37
+      - name: Instalar herramientas Android
+        run: |
+          sdkmanager --install \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0"
+
+      # 6. Crear firma Debug y compilar
+      - name: Compilar APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROJECT_DIR="project"
+
+          cd "$PROJECT_DIR"
+
+          echo "Creando firma Android Debug..."
+
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          chmod +x gradlew
+
+          echo "Iniciando compilación..."
+
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+          echo "Compilación finalizada correctamente."
+
+      # 7. Subir APK como artefacto descargable
+      - name: Guardar APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: Cepia-APK
+          path: project/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
