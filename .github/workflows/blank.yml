@@ -13,17 +13,18 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Descargar repositorio
+      # 1. Descargar el repositorio
       - name: Descargar proyecto
         uses: actions/checkout@v7
 
-      # 2. Instalar Java 17
+      # 2. Configurar Java 17
+      # No utilizar cache: gradle porque el proyecto
+      # todavía está comprimido dentro del ZIP.
       - name: Configurar Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       # 3. Configurar Android SDK
       - name: Configurar Android SDK
@@ -38,7 +39,7 @@ jobs:
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: No se encontró ningún archivo ZIP."
+            echo "ERROR: No se encontró ningún archivo ZIP en el repositorio."
             exit 1
           fi
 
@@ -47,7 +48,8 @@ jobs:
           mkdir -p project
           unzip -oq "$ZIP_FILE" -d project
 
-          # Comprobar estructura del proyecto
+          echo "Comprobando estructura del proyecto..."
+
           if [ ! -f "project/gradlew" ]; then
             echo "ERROR: No se encontró gradlew."
             exit 1
@@ -63,16 +65,23 @@ jobs:
             exit 1
           fi
 
-          echo "Proyecto Cepia correctamente descomprimido."
+          if [ ! -f "project/gradle/wrapper/gradle-wrapper.properties" ]; then
+            echo "ERROR: No se encontró gradle-wrapper.properties."
+            exit 1
+          fi
+
+          echo "Proyecto encontrado correctamente."
 
       # 5. Instalar herramientas Android API 37
       - name: Instalar herramientas Android
         run: |
+          set -euo pipefail
+
           sdkmanager --install \
             "platforms;android-37.0" \
             "build-tools;36.0.0"
 
-      # 6. Crear firma Debug y compilar
+      # 6. Crear firma Debug y compilar APK
       - name: Compilar APK
         shell: bash
         run: |
@@ -82,7 +91,7 @@ jobs:
 
           cd "$PROJECT_DIR"
 
-          echo "Creando firma Android Debug..."
+          echo "Generando firma Debug..."
 
           if [ ! -f "debug.keystore" ]; then
             keytool -genkeypair -noprompt \
@@ -98,13 +107,30 @@ jobs:
 
           chmod +x gradlew
 
-          echo "Iniciando compilación..."
+          echo "Iniciando compilación de Cepia..."
 
           ./gradlew --no-daemon --stacktrace assembleDebug
 
           echo "Compilación finalizada correctamente."
 
-      # 7. Subir APK como artefacto descargable
+      # 7. Comprobar que se generó el APK
+      - name: Comprobar APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APK="project/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: No se generó el APK."
+            find project/app/build/outputs -type f 2>/dev/null || true
+            exit 1
+          fi
+
+          echo "APK generado correctamente:"
+          ls -lh "$APK"
+
+      # 8. Subir APK para descargarlo
       - name: Guardar APK
         uses: actions/upload-artifact@v7
         with:
